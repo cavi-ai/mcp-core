@@ -1,14 +1,16 @@
 """The MCP server type for CAVI tool servers."""
 
 import functools
+import inspect
 import logging
 from importlib.metadata import version
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import ToolAnnotations
+from pydantic import ValidationError
 
-from .contracts import UnknownToolError, failure
+from .contracts import Result, UnknownToolError, failure
 from .schema import compact_schema
 
 # Failures a caller can act on: invalid arguments, refused paths, an application that is
@@ -47,8 +49,22 @@ def reject_foreign(action: str, given: dict, allowed: set | frozenset) -> None:
         raise ValueError(f"Not valid for action={action}: {', '.join(foreign)}")
 
 
+def _result_titles() -> set[str]:
+    """The validation-error titles of every ``Result`` model defined so far."""
+    titles, pending = set(), [Result]
+    while pending:
+        for model in pending.pop().__subclasses__():
+            titles.update({model.__name__, model.model_config.get("title") or model.__name__})
+            pending.append(model)
+    return titles
+
+
 def report_anticipated(fn, anticipated=ANTICIPATED):
-    """``fn`` with ``anticipated`` exceptions re-raised as ToolError, keeping their text."""
+    """``fn`` with ``anticipated`` exceptions re-raised as ToolError, keeping their text.
+
+    A ``Result`` that fails its own validation is a defect, and the tool may already have
+    acted, so it is reported like any other defect: logged, with an unknown outcome.
+    """
 
     @functools.wraps(fn)
     async def tool(*args, **kwargs):
@@ -57,6 +73,8 @@ def report_anticipated(fn, anticipated=ANTICIPATED):
         except ToolError:
             raise
         except anticipated as exc:
+            if isinstance(exc, ValidationError) and exc.title in _result_titles():
+                raise
             raise ToolError(str(exc)) from exc
 
     return tool
@@ -78,6 +96,26 @@ class Server(MCPServer):
         super().__init__(name, **kwargs)
         self.anticipated_errors = tuple(anticipated)
         self.compact_schemas = compact
+        for tool in self._tool_manager.list_tools():
+            self._close_arguments(tool)
+
+    @staticmethod
+    def _close_arguments(tool):
+        model = tool.fn_metadata.arg_model
+        model.model_config = {**model.model_config, "extra": "forbid"}
+        model.model_rebuild(force=True)
+        tool.parameters = model.model_json_schema()
+
+    def add_tool(self, fn, name=None, *args, **kwargs):
+        """Reject undeclared arguments in both the catalog and the actual dispatcher."""
+        registered_name = name or fn.__name__
+        existing = self._tool_manager.get_tool(registered_name)
+        description = args[1] if len(args) > 1 else kwargs.get("description")
+        super().add_tool(fn, name, *args, **kwargs)
+        tool = self._tool_manager.get_tool(registered_name)
+        self._close_arguments(tool)
+        if existing is None and description is None and fn.__doc__:
+            tool.description = inspect.cleandoc(fn.__doc__)
 
     async def list_tools(self):
         tools = await super().list_tools()

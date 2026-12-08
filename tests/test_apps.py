@@ -106,6 +106,24 @@ class DirectoryTests(Scratch):
         self.assertIsNone(apps.tool(folder, "render"))
 
 
+class ProgramTests(Scratch):
+    def test_a_program_missing_from_path_is_found_where_homebrew_installs_it(self):
+        brew, empty = self.root / "brew", self.root / "empty"
+        empty.mkdir()
+        installed = write_launcher(brew, "probe-tool", "print('x')\n")
+        os.environ["PATH"] = str(empty)
+        with patch.object(apps, "HOMEBREW", (self.root / "none", brew)):
+            self.assertEqual(apps.program(installed.name), installed)
+            self.assertIsNone(apps.program("absent-tool"))
+
+    def test_path_comes_before_homebrew(self):
+        first = write_launcher(self.root / "first", "probe-tool", "print('x')\n")
+        write_launcher(self.root / "brew", "probe-tool", "print('x')\n")
+        os.environ["PATH"] = str(first.parent)
+        with patch.object(apps, "HOMEBREW", (self.root / "brew",)):
+            self.assertEqual(apps.program(first.name), first)
+
+
 class ExecutableTests(Scratch):
     def find(self, default):
         return apps.find_executable(default, "Thing", "CAVI_THING_BIN", "CAVI_THING_APP")
@@ -281,9 +299,12 @@ class VersionTests(Scratch):
             self.assertLess(time.monotonic() - started, 5)
 
     def test_a_probe_cut_short_by_the_caller_is_not_remembered(self):
-        program = write_launcher(self.root, "late", "import time\ntime.sleep(1)\nprint('2.0.0')\n")
-        self.assertIsNone(apps.version(program, timeout=0.2))
-        self.assertEqual(apps.version(program), "2.0.0")
+        program = write_launcher(self.root, "late", "print('2.0.0')\n")
+        with patch.object(proc, "run_sync", side_effect=[
+            TimeoutError("caller deadline"), proc.Result(0,"2.0.0\n","")
+        ]):
+            self.assertIsNone(apps.version(program, timeout=0.2))
+            self.assertEqual(apps.version(program), "2.0.0")
 
     def test_a_probe_that_reaches_the_default_timeout_is_remembered(self):
         program = write_launcher(self.root, "hang", "import time\ntime.sleep(60)\n")
@@ -379,8 +400,9 @@ class RunningPosixTests(Scratch):
         self.assertFalse(apps.running(program))
 
     def test_a_process_naming_a_binary_as_an_option_value_does_not_count(self):
-        # A link, not a copy: macOS kills copies of its own signed binaries.
-        program = self.root / "app" / "Thing"
+        # A link, not a copy: macOS kills copies of its own signed binaries. The link keeps
+        # the binary's name, because a multi-call coreutils refuses to run under another.
+        program = self.root / "app" / "sleep"
         program.parent.mkdir()
         program.symlink_to(shutil.which("sleep"))
         broker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
