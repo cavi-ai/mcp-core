@@ -13,7 +13,9 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: linux-x64
+    # npm trusted publishing needs an OIDC issuer npm accepts; this host does not hold one yet.
+    if: vars.RELEASE_AUTOMATION == 'true'
     timeout-minutes: 10
     permissions:
       contents: read

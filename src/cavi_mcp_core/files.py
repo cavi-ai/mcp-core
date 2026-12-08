@@ -48,13 +48,15 @@ def read_bytes(path, limit):
 
 
 def _identity(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # The mode is compared directly: a status change can land in the same coarse ctime tick.
+    return info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_mtime_ns, info.st_ctime_ns
 
 
 def digest(path, limit=64 * 1024 * 1024):
     """Streamed SHA-256 of a regular file of at most ``limit`` bytes, or any size for ``None``.
 
-    Refuses a file whose device, inode, size, modification or status-change time moves while hashed.
+    Refuses a file whose device, inode, size, mode, modification or status-change time
+    moves while hashed.
     """
     descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0))
     with os.fdopen(descriptor, 'rb') as stream:
