@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     name: verify and build
-    runs-on: ubuntu-latest
+    runs-on: linux-x64
     timeout-minutes: 15
     permissions:
       contents: read
@@ -60,7 +60,9 @@ jobs:
   publish-pypi:
     name: publish to PyPI
     needs: build
-    runs-on: ubuntu-latest
+    # Publishing needs a PyPI credential this host does not hold yet; the jobs after it skip with it.
+    if: vars.RELEASE_AUTOMATION == 'true'
+    runs-on: linux-x64
     timeout-minutes: 10
     # The PyPI trusted publisher is cavi-ai / mcp-core, workflow release.yml, environment pypi.
     environment:
@@ -81,7 +83,7 @@ jobs:
   github-release:
     name: create the GitHub Release
     needs: publish-pypi
-    runs-on: ubuntu-latest
+    runs-on: linux-x64
     timeout-minutes: 10
     permissions:
       contents: write # create the release and attach the distributions
@@ -107,7 +109,7 @@ jobs:
   docs:
     name: publish the release documentation
     needs: github-release
-    runs-on: ubuntu-latest
+    runs-on: linux-x64
     timeout-minutes: 15
     permissions:
       contents: write # attach the documentation archive to the GitHub Release
@@ -160,20 +162,15 @@ jobs:
             echo "::error::CONSUMER_DISPATCH_TOKEN is required"
             exit 1
           fi
-          python3 - "$ENVELOPE" > "$RUNNER_TEMP/payload.json" <<'PY'
-          import json
-          import sys
-
-          envelope = json.load(open(sys.argv[1]))
-          print(json.dumps({"event_type": "cavi-oss-release", "client_payload": envelope}))
-          PY
-          gh api --method POST /repos/cavi-ai/cavi-home/dispatches --input "$RUNNER_TEMP/payload.json"
+          jq -n --rawfile e "$ENVELOPE" '{ref: "main", inputs: {envelope: $e}}' \
+            | curl -fsS -H "Authorization: token $GH_TOKEN" -H 'Content-Type: application/json' -X POST -d @- \
+              "$GITHUB_SERVER_URL/api/v1/repos/cavi-ai/cavi-home/actions/workflows/release-ingest.yml/dispatches"
 
   pin-consumers:
     # A published release moves the cavi-mcp-core pin in after-effects-mcp and character-animator-mcp through their pin-core workflows.
     name: send the release to consumers
     needs: publish-pypi
-    runs-on: ubuntu-latest
+    runs-on: linux-x64
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -184,15 +181,13 @@ jobs:
       - name: Wait for PyPI to serve the release
         # A consumer that locked 18 seconds after the 0.1.8 upload still resolved 0.1.7.
         run: sleep 120
-      - name: Dispatch core-released to after-effects-mcp
+      - name: Start pin-core in after-effects-mcp and character-animator-mcp
         env:
-          GH_TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
-        run: >-
-          gh api repos/cavi-ai/after-effects-mcp/dispatches --method POST -f event_type=core-released
-          -f "client_payload[version]=${GITHUB_REF_NAME#v}"
-      - name: Dispatch core-released to character-animator-mcp
-        env:
-          GH_TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
-        run: >-
-          gh api repos/cavi-ai/character-animator-mcp/dispatches --method POST -f event_type=core-released
-          -f "client_payload[version]=${GITHUB_REF_NAME#v}"
+          TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          for consumer in after-effects-mcp character-animator-mcp; do
+            jq -n --arg v "${GITHUB_REF_NAME#v}" '{ref: "main", inputs: {version: $v}}' \
+              | curl -fsS -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -X POST -d @- \
+                "$GITHUB_SERVER_URL/api/v1/repos/cavi-ai/$consumer/actions/workflows/pin-core.yml/dispatches"
+          done
