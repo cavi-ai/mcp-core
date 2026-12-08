@@ -107,7 +107,7 @@ jobs:
           mkdir -p .tmp/evals/evaluator
           cp "$RUNNER_TEMP/mcp-eval/.crates2.json" .tmp/evals/evaluator/cargo-install.json
       - run: npm run eval:protocol
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
         if: always()
         with:
           name: mcp-eval-reports
