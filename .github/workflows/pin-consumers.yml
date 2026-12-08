@@ -41,7 +41,7 @@ jobs:
         run: echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
       # These consumers move their own pins: their pin-servers workflow opens the pin and their checks merge it.
       - name: Start the consumer's pin-servers
-        if: matrix.consumer == 'game-art-pipeline' || matrix.consumer == 'cartoon-pipeline'
+        if: matrix.consumer == 'game-art-pipeline' || matrix.consumer == 'cartoon-pipeline' || matrix.consumer == 'cavi-producer'
         env:
           TOKEN: ${{ secrets.token }}
         run: >-
@@ -202,7 +202,7 @@ jobs:
     steps:
       - uses: forgejo/download-artifact@1314311ddb542af343a82d478ac786ceada4143a # v5
         id: pin
-        if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'cartoon-pipeline'
+        if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'cartoon-pipeline' && matrix.consumer != 'cavi-producer'
         continue-on-error: true
         with:
           name: pin-${{ matrix.consumer }}
