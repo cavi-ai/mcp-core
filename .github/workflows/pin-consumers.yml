@@ -57,17 +57,6 @@ jobs:
           git config --global "http.$FORGEJO/.extraHeader" "Authorization: token $TOKEN"
           git clone -q --recurse-submodules "$FORGEJO/cavi-ai/$CONSUMER" consumer
           git -C consumer rev-parse HEAD > base.txt
-      - id: sync_submodules
-        name: Move the game art pins
-        if: matrix.consumer == 'game-art-pipeline'
-        working-directory: consumer
-        run: |
-          set -euo pipefail
-          python3 scripts/servers.py sync > "$RUNNER_TEMP/sync.json"
-          python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1]))["changed"] else 1)' "$RUNNER_TEMP/sync.json" || exit 0
-          python3 -c 'import json, sys; m = json.load(open(sys.argv[1]))["moved"]; print("\n".join("- %s %s -> %s" % (r, (v["from"] or "new")[:7], v["to"][:7]) for r, v in m.items()))' "$RUNNER_TEMP/sync.json" > "$RUNNER_TEMP/pin-body.md"
-          uv lock
-          echo "paths=.gitmodules pyproject.toml uv.lock servers plugin.json .claude-plugin .codex-plugin" >> "$GITHUB_OUTPUT"
       - id: sync_lock
         name: Resolve the consumer lockfile
         if: matrix.consumer == 'cartoon-pipeline' || matrix.consumer == 'cavi-creative-marketing'
@@ -121,10 +110,10 @@ jobs:
           echo "paths=package-lock.json" >> "$GITHUB_OUTPUT"
       - id: patch
         name: Record the pin
-        if: steps.sync_submodules.outputs.paths || steps.sync_lock.outputs.paths || steps.sync_npm.outputs.paths
+        if: steps.sync_lock.outputs.paths || steps.sync_npm.outputs.paths
         working-directory: consumer
         env:
-          PATHS: ${{ steps.sync_submodules.outputs.paths || steps.sync_lock.outputs.paths || steps.sync_npm.outputs.paths }}
+          PATHS: ${{ steps.sync_lock.outputs.paths || steps.sync_npm.outputs.paths }}
         run: |
           set -euo pipefail
           read -ra paths <<< "$PATHS"
@@ -149,17 +138,6 @@ jobs:
       - name: Drop the credential before consumer code runs
         if: always()
         run: git config --global --unset-all "http.$FORGEJO/.extraHeader" || true
-      - name: Check the pinned game art consumer
-        if: steps.patch.outputs.recorded && matrix.consumer == 'game-art-pipeline'
-        working-directory: consumer
-        run: |
-          set -euo pipefail
-          uv sync --locked --dev
-          uv run --locked ruff check scripts tests skills
-          uv run --locked python -m pytest tests -n auto
-          for suite in skills/blender-unity-assets/scripts skills/unity-hdrp/scripts; do
-            uv run --locked python -m unittest discover -s "$suite"
-          done
       - name: Check the pinned lockfile consumer
         if: steps.patch.outputs.recorded && (matrix.consumer == 'cartoon-pipeline' || matrix.consumer == 'cavi-creative-marketing')
         working-directory: consumer
