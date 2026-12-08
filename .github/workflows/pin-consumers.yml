@@ -12,10 +12,7 @@ on:
         description: The core commit checked by the caller's CI jobs.
         required: true
         type: string
-    secrets:
-      token:
-        description: "Fine-grained token: contents read on the server repos; contents and pull requests write on the consumers."
-        required: true
+# The caller passes the consumer token as secrets.token. Forgejo rejects a workflow_call secrets declaration.
 
 permissions: {}
 
