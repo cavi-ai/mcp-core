@@ -83,7 +83,7 @@ jobs:
         with:
           node-version: "22"
       - run: uv sync --locked --dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: https://github.com/dtolnay/rust-toolchain@stable
       - name: Build MCP Eval from main
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
