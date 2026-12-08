@@ -107,7 +107,9 @@ jobs:
           locked() { jq -r '.packages["node_modules/@cavi-ai/mcp-core"].resolved // "" | split("#") | last' package-lock.json; }
           before=$(locked)
           cp package.json "$RUNNER_TEMP/package.json"
-          npm install --ignore-scripts --no-audit --no-fund --package-lock-only "github:cavi-ai/mcp-core#main"
+          # The declared spec resolves again to the newest commit of its branch.
+          spec=$(jq -r '.dependencies["@cavi-ai/mcp-core"]' package.json)
+          npm install --ignore-scripts --no-audit --no-fund --package-lock-only "@cavi-ai/mcp-core@$spec"
           cmp -s package.json "$RUNNER_TEMP/package.json" || { echo "::error::Consumer lock resolution changed package.json"; exit 1; }
           resolved=$(locked)
           if [ -n "$CORE_SHA" ] && [ "$resolved" != "$CORE_SHA" ]; then
