@@ -21,7 +21,8 @@ jobs:
   check:
     # Consumer code runs here with no credential: the token only reaches the checkout and lock resolution steps.
     name: check ${{ matrix.consumer }}
-    runs-on: linux-x64
+    # cavi-creative-marketing encodes with the macOS AudioToolbox AAC encoder.
+    runs-on: ${{ matrix.consumer == 'cavi-creative-marketing' && 'macos-arm64' || 'linux-x64' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -35,16 +36,19 @@ jobs:
         env:
           TOKEN: ${{ secrets.token }}
         run: test -n "$TOKEN" || { echo "::error::Pass the consumer token as the token secret"; exit 1; }
-      # game-art-pipeline moves its own server pins: its pin-servers workflow opens the pin and its checks merge it.
-      - name: Start pin-servers in game-art-pipeline
-        if: matrix.consumer == 'game-art-pipeline'
+      # A host runner keeps its home between jobs, so this job's git settings stay in its own file.
+      - name: Job-local git configuration
+        run: echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
+      # These consumers move their own pins: their pin-servers workflow opens the pin and their checks merge it.
+      - name: Start the consumer's pin-servers
+        if: matrix.consumer == 'game-art-pipeline' || matrix.consumer == 'cartoon-pipeline' || matrix.consumer == 'cavi-producer'
         env:
           TOKEN: ${{ secrets.token }}
         run: >-
           curl -fsS -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -X POST -d '{"ref": "main"}'
-          "$FORGEJO/api/v1/repos/cavi-ai/game-art-pipeline/actions/workflows/pin-servers.yml/dispatches"
+          "$FORGEJO/api/v1/repos/cavi-ai/$CONSUMER/actions/workflows/pin-servers.yml/dispatches"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: matrix.consumer != 'ableton-mcp' && matrix.consumer != 'game-art-pipeline'
+        if: matrix.consumer == 'cavi-creative-marketing'
         with:
           python-version: "3.15"
           enable-cache: true
@@ -55,7 +59,7 @@ jobs:
         with:
           node-version: "26"
       - name: Fetch owned sources from Forgejo
-        if: matrix.consumer != 'game-art-pipeline'
+        if: matrix.consumer == 'cavi-creative-marketing' || matrix.consumer == 'ableton-mcp'
         env:
           TOKEN: ${{ secrets.token }}
         run: |
@@ -68,16 +72,13 @@ jobs:
           git -C consumer rev-parse HEAD > base.txt
       - id: sync_lock
         name: Resolve the consumer lockfile
-        if: matrix.consumer == 'cartoon-pipeline' || matrix.consumer == 'cavi-creative-marketing'
+        if: matrix.consumer == 'cavi-creative-marketing'
         working-directory: consumer
         env:
           CORE_SHA: ${{ inputs.core_sha }}
         run: |
           set -euo pipefail
-          case "$CONSUMER" in
-            cavi-creative-marketing) packages=(cavi-mcp-core mlx-agent cavi-pipeline) ;;
-            cartoon-pipeline) packages=(cavi-mcp-core mlx-agent cavi-adobe-mcp cavi-character-animator-mcp) ;;
-          esac
+          packages=(cavi-mcp-core mlx-agent cavi-pipeline)
           locked() {
             python3 -I -c 'import sys, tomllib; names = set(sys.argv[2:]); [print(p["name"], p["source"]["git"].rsplit("#", 1)[1]) for p in tomllib.load(open(sys.argv[1], "rb"))["package"] if p["name"] in names and "git" in p["source"]]' "$1" "${packages[@]}"
           }
@@ -107,7 +108,9 @@ jobs:
           locked() { jq -r '.packages["node_modules/@cavi-ai/mcp-core"].resolved // "" | split("#") | last' package-lock.json; }
           before=$(locked)
           cp package.json "$RUNNER_TEMP/package.json"
-          npm install --ignore-scripts --no-audit --no-fund --package-lock-only "github:cavi-ai/mcp-core#main"
+          # The declared spec resolves again to the newest commit of its branch.
+          spec=$(jq -r '.dependencies["@cavi-ai/mcp-core"]' package.json)
+          npm install --ignore-scripts --no-audit --no-fund --package-lock-only "@cavi-ai/mcp-core@$spec"
           cmp -s package.json "$RUNNER_TEMP/package.json" || { echo "::error::Consumer lock resolution changed package.json"; exit 1; }
           resolved=$(locked)
           if [ -n "$CORE_SHA" ] && [ "$resolved" != "$CORE_SHA" ]; then
@@ -148,11 +151,11 @@ jobs:
         if: always()
         run: git config --global --unset-all "http.$FORGEJO/.extraHeader" || true
       - name: Check the pinned lockfile consumer
-        if: steps.patch.outputs.recorded && (matrix.consumer == 'cartoon-pipeline' || matrix.consumer == 'cavi-creative-marketing')
+        if: steps.patch.outputs.recorded && matrix.consumer == 'cavi-creative-marketing'
         working-directory: consumer
+        # The macOS runner's ffmpeg carries the AudioToolbox encoders.
         run: |
           set -euo pipefail
-          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
           uv sync --locked --dev
           uv run --locked ruff check scripts tests
           uv run --locked python -m unittest discover -s tests
@@ -199,7 +202,7 @@ jobs:
     steps:
       - uses: forgejo/download-artifact@1314311ddb542af343a82d478ac786ceada4143a # v5
         id: pin
-        if: matrix.consumer != 'game-art-pipeline'
+        if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'cartoon-pipeline' && matrix.consumer != 'cavi-producer'
         continue-on-error: true
         with:
           name: pin-${{ matrix.consumer }}

@@ -145,7 +145,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/pin-consumers.yml
     with:
-      consumers: '["game-art-pipeline", "cartoon-pipeline", "cavi-creative-marketing", "ableton-mcp"]'
+      consumers: '["game-art-pipeline", "cartoon-pipeline", "cavi-producer", "cavi-creative-marketing", "ableton-mcp"]'
       core_sha: ${{ github.sha }}
     secrets:
       token: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
