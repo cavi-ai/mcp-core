@@ -35,8 +35,16 @@ jobs:
         env:
           TOKEN: ${{ secrets.token }}
         run: test -n "$TOKEN" || { echo "::error::Pass the consumer token as the token secret"; exit 1; }
+      # game-art-pipeline moves its own server pins: its pin-servers workflow opens the pin and its checks merge it.
+      - name: Start pin-servers in game-art-pipeline
+        if: matrix.consumer == 'game-art-pipeline'
+        env:
+          TOKEN: ${{ secrets.token }}
+        run: >-
+          curl -fsS -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -X POST -d '{"ref": "main"}'
+          "$FORGEJO/api/v1/repos/cavi-ai/game-art-pipeline/actions/workflows/pin-servers.yml/dispatches"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: matrix.consumer != 'ableton-mcp'
+        if: matrix.consumer != 'ableton-mcp' && matrix.consumer != 'game-art-pipeline'
         with:
           python-version: "3.15"
           enable-cache: true
@@ -47,6 +55,7 @@ jobs:
         with:
           node-version: "26"
       - name: Fetch owned sources from Forgejo
+        if: matrix.consumer != 'game-art-pipeline'
         env:
           TOKEN: ${{ secrets.token }}
         run: |
@@ -190,6 +199,7 @@ jobs:
     steps:
       - uses: forgejo/download-artifact@1314311ddb542af343a82d478ac786ceada4143a # v5
         id: pin
+        if: matrix.consumer != 'game-art-pipeline'
         continue-on-error: true
         with:
           name: pin-${{ matrix.consumer }}
