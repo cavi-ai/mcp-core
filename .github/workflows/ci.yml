@@ -140,8 +140,9 @@ jobs:
 
   pin-consumers:
     # A green main moves the pins in each consumer, checks each and merges the pin.
+    # Called jobs see github.event_name as workflow_call, so only the ref selects main.
     needs: [lint, unit, node, evals]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/pin-consumers.yml
     with:
       consumers: '["game-art-pipeline", "cartoon-pipeline", "cavi-creative-marketing", "ableton-mcp"]'
