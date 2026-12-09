@@ -26,6 +26,6 @@
     "ajv": "8.20.0"
   },
   "devDependencies": {
-    "@cavi-ai/mcp-eval": "github:cavi-ai/mcp-eval#main"
+    "@cavi-ai/mcp-eval": "git+https://github.com/cavi-ai/mcp-eval.git#main"
   }
 }
