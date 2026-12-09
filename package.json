@@ -13,9 +13,10 @@
   "engines": {
     "node": ">=26"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/cavi-ai/mcp-core.git"
+  "homepage": "https://cavi-ai.xyz/products/mcp-core/",
+  "bugs": {
+    "url": "https://cavi-ai.xyz/about/",
+    "email": "zigzagzig@agentmail.to"
   },
   "scripts": {
     "test": "node --test \"packages/node/test/*.test.mjs\"",
