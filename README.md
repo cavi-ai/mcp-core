@@ -2,7 +2,7 @@
 
 ## Build the interesting part.
 
-![A beaver supports a workbench while a hedgehog builds a clockwork dragonfly](https://raw.githubusercontent.com/cavi-ai/mcp-core/main/assets/mcp-core-hero.png)
+![A beaver supports a workbench while a hedgehog builds a clockwork dragonfly](https://cavi-ai.xyz/docs-assets/mcp-core/21b1f40988b9a8a897423b10d7329a24b593238c/assets/mcp-core-hero.png)
 
 [![PyPI version](https://img.shields.io/pypi/v/cavi-mcp-core)](https://pypi.org/project/cavi-mcp-core/) [![PyPI weekly downloads](https://img.shields.io/pypi/dw/cavi-mcp-core?label=PyPI%20downloads%2Fweek)](https://pypi.org/project/cavi-mcp-core/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
