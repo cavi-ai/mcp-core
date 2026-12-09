@@ -28,10 +28,8 @@ dependencies = ["mcp>=2.3,<3", "pydantic>=2.11,<3"]
 media = ["pillow>=13.0,<14"]
 
 [project.urls]
-Homepage = "https://github.com/cavi-ai/mcp-core#readme"
-Repository = "https://github.com/cavi-ai/mcp-core"
-Issues = "https://github.com/cavi-ai/mcp-core/issues"
-Changelog = "https://github.com/cavi-ai/mcp-core/blob/main/CHANGELOG.md"
+Homepage = "https://cavi-ai.xyz/products/mcp-core/"
+Issues = "https://cavi-ai.xyz/about/"
 
 [dependency-groups]
 dev = ["jsonschema>=4.26,<5", "pillow>=13.0,<14", "ruff>=0.14,<1"]
