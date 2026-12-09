@@ -64,9 +64,6 @@ jobs:
           TOKEN: ${{ secrets.token }}
         run: |
           set -euo pipefail
-          for from in "https://github.com/cavi-ai/" "git@github.com:cavi-ai/" "ssh://git@github.com/cavi-ai/"; do
-            git config --global --add url."$FORGEJO/cavi-ai/".insteadOf "$from"
-          done
           git config --global "http.$FORGEJO/.extraHeader" "Authorization: token $TOKEN"
           git clone -q --recurse-submodules "$FORGEJO/cavi-ai/$CONSUMER" consumer
           git -C consumer rev-parse HEAD > base.txt
