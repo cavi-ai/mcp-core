@@ -78,7 +78,7 @@ jobs:
           CORE_SHA: ${{ inputs.core_sha }}
         run: |
           set -euo pipefail
-          packages=(cavi-mcp-core mlx-agent cavi-pipeline)
+          packages=(cavi-mcp-core mlx-agent cavi-pipeline cavi-producer)
           locked() {
             python3 -I -c 'import sys, tomllib; names = set(sys.argv[2:]); [print(p["name"], p["source"]["git"].rsplit("#", 1)[1]) for p in tomllib.load(open(sys.argv[1], "rb"))["package"] if p["name"] in names and "git" in p["source"]]' "$1" "${packages[@]}"
           }
