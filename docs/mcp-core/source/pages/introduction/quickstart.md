@@ -3,7 +3,7 @@
 From a source checkout, run the included read-only example:
 
 ```sh
-git clone https://github.com/cavi-ai/mcp-core.git
+git clone https://git.cavi-ai.xyz/cavi-ai/mcp-core.git
 cd mcp-core
 uv sync --locked --dev
 uv run --locked python examples/inspect_status.py
