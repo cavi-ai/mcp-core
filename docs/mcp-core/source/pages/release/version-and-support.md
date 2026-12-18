@@ -5,7 +5,7 @@ This documentation is for `cavi-mcp-core` {{PRODUCT_VERSION}}, released as `{{RE
 
 Versions come from git tags: `vX.Y.Z` builds `X.Y.Z`. Before 1.0, modules, signatures and result fields
 can still change. Every change is recorded in the repository
-[CHANGELOG.md](https://git.cavi-ai.xyz/cavi-ai/mcp-core/src/branch/main/CHANGELOG.md). Until 1.0, security fixes go
+[CHANGELOG.md](https://github.com/cavi-ai/mcp-core/blob/main/CHANGELOG.md). Until 1.0, security fixes go
 to the latest minor release and `main`.
 
 ## Package requirements
