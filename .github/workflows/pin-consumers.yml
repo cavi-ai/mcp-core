@@ -9,91 +9,140 @@ on:
         required: true
         type: string
       core_sha:
-        description: The core commit checked by the caller's CI jobs. A consumer whose lock resolves another core is skipped.
-        required: false
+        description: The core commit checked by the caller's CI jobs.
+        required: true
         type: string
-        default: ""
-# The caller passes the consumer token as secrets.token. Forgejo rejects a workflow_call secrets declaration.
+    secrets:
+      token:
+        description: "Fine-grained token: contents read on the server repos; contents and pull requests write on the consumers."
+        required: true
 
 permissions: {}
 
 jobs:
-  check:
-    # Consumer code runs here with no credential: the token only reaches the checkout and lock resolution steps.
-    name: check ${{ matrix.consumer }}
-    # cavi-creative-marketing encodes with the macOS AudioToolbox AAC encoder.
-    runs-on: ${{ matrix.consumer == 'cavi-creative-marketing' && 'macos-arm64' || 'linux-x64' }}
-    timeout-minutes: 30
+  pin:
+    name: pin ${{ matrix.consumer }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         consumer: ${{ fromJSON(inputs.consumers) }}
+    concurrency:
+      group: pin-${{ matrix.consumer }}
+      cancel-in-progress: false
     env:
       CONSUMER: ${{ matrix.consumer }}
-      FORGEJO: ${{ github.server_url }}
     steps:
       - name: Require the token
         env:
-          TOKEN: ${{ secrets.token }}
-        run: test -n "$TOKEN" || { echo "::error::Pass the consumer token as the token secret"; exit 1; }
-      # A host runner keeps its home between jobs, so this job's git settings stay in its own file.
-      - name: Job-local git configuration
-        run: echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
-      # These consumers move their own pins: their pin-servers workflow opens the pin and their checks merge it.
-      - name: Start the consumer's pin-servers
-        if: matrix.consumer == 'game-art-pipeline' || matrix.consumer == 'cartoon-pipeline' || matrix.consumer == 'cavi-producer'
-        env:
-          TOKEN: ${{ secrets.token }}
-        run: >-
-          curl -fsS -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' -X POST -d '{"ref": "main"}'
-          "$FORGEJO/api/v1/repos/cavi-ai/$CONSUMER/actions/workflows/pin-servers.yml/dispatches"
+          GH_TOKEN: ${{ secrets.token }}
+        run: test -n "$GH_TOKEN" || { echo "::error::Pass the consumer token as the token secret"; exit 1; }
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        if: matrix.consumer == 'cavi-creative-marketing'
+        if: matrix.consumer == 'game-art-pipeline'
         with:
           python-version: "3.15"
-          enable-cache: true
-          cache-dependency-glob: ""
-          cache-suffix: ${{ matrix.consumer }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: matrix.consumer == 'ableton-mcp'
-        with:
-          node-version: "26"
-      - name: Fetch owned sources from Forgejo
-        if: matrix.consumer == 'cavi-creative-marketing' || matrix.consumer == 'ableton-mcp'
+      - name: Check out the game art consumer and its private submodules
+        if: matrix.consumer == 'game-art-pipeline'
         env:
-          TOKEN: ${{ secrets.token }}
+          GH_TOKEN: ${{ secrets.token }}
+        run: |
+          git config --global url."https://x-access-token:${GH_TOKEN}@github.com/cavi-ai/".insteadOf "https://github.com/cavi-ai/"
+          git clone -q --recurse-submodules "https://github.com/cavi-ai/$CONSUMER" consumer > /dev/null 2>&1
+      - id: sync_submodules
+        name: Move the game art pins
+        if: matrix.consumer == 'game-art-pipeline'
+        working-directory: consumer
         run: |
           set -euo pipefail
-          git config --global "http.$FORGEJO/.extraHeader" "Authorization: token $TOKEN"
-          # GitHub dependency URLs resolve here, so a pin never waits on the GitHub mirror.
-          git config --global "url.$FORGEJO/cavi-ai/.insteadOf" "https://github.com/cavi-ai/"
-          git clone -q --recurse-submodules "$FORGEJO/cavi-ai/$CONSUMER" consumer
-          git -C consumer rev-parse HEAD > base.txt
+          python3 scripts/servers.py sync > "$RUNNER_TEMP/sync.json" 2> /dev/null
+          python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1]))["changed"] else 1)' "$RUNNER_TEMP/sync.json" || exit 0
+          key=$(git submodule status | awk '{gsub(/^[-+U]/, "", $1); print substr($1, 1, 7)}' | paste -sd- -)
+          python3 -c 'import json, sys; m = json.load(open(sys.argv[1]))["moved"]; print("\n".join("- %s %s -> %s" % (r, (v["from"] or "new")[:7], v["to"][:7]) for r, v in m.items()))' "$RUNNER_TEMP/sync.json" > "$RUNNER_TEMP/pin-body.md"
+          echo "branch=bot/pin-servers-$key" >> "$GITHUB_OUTPUT"
+      - name: Check the pinned game art consumer
+        if: steps.sync_submodules.outputs.branch
+        working-directory: consumer
+        run: |
+          set -euo pipefail
+          check() {
+            "$@" > "$RUNNER_TEMP/check.log" 2>&1 || { tail -n 30 "$RUNNER_TEMP/check.log"; exit 1; }
+          }
+          check uv sync --locked --dev
+          check uv run --locked ruff check scripts tests skills
+          check uv run --locked python -m pytest tests -n auto
+          for suite in skills/blender-unity-assets/scripts skills/unity-hdrp/scripts; do
+            check uv run --locked python -m unittest discover -s "$suite"
+          done
+      - name: Check out the lockfile consumer
+        if: matrix.consumer != 'game-art-pipeline'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cavi-ai/${{ matrix.consumer }}
+          token: ${{ secrets.token }}
+          persist-credentials: false
+          path: consumer
       - id: sync_lock
-        name: Resolve the consumer lockfile
-        if: matrix.consumer == 'cavi-creative-marketing'
+        name: Resolve and check the consumer lockfile
+        if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'ableton-mcp'
         working-directory: consumer
         env:
           CORE_SHA: ${{ inputs.core_sha }}
         run: |
           set -euo pipefail
-          packages=(cavi-mcp-core mlx-agent cavi-pipeline cavi-producer)
+          case "$CONSUMER" in
+            cavi-creative-marketing) packages=(cavi-mcp-core mlx-agent cavi-pipeline) ;;
+            cartoon-pipeline) packages=(cavi-mcp-core mlx-agent cavi-adobe-mcp cavi-character-animator-mcp) ;;
+            *) echo "::error::No pin steps for this consumer"; exit 1 ;;
+          esac
+          # Only the copied checkout is mounted. Consumer code cannot write to the publishing checkout or runner commands.
+          scratch=$(mktemp -d "$RUNNER_TEMP/pin-checkout.XXXXXXXX")
+          cp -a . "$scratch"
+          image=ghcr.io/astral-sh/uv:0.13.6-python3.15-trixie@sha256:f68dfb3eaf23a53afb5f74833bdacc0ce586d69f8063c48f9f3ebbe42e048e4a
+          isolated() {
+            docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+              --mount "type=bind,source=$scratch,target=/consumer" --workdir /consumer --env HOME=/tmp \
+              "$image" "$@" >> "$RUNNER_TEMP/check.log" 2>&1
+          }
+          if ! isolated uv lock "${packages[@]/#/--upgrade-package=}"; then
+            echo "::error::Consumer lock resolution failed"; exit 1
+          fi
+          candidate="$scratch/uv.lock"
+          if [ ! -f "$candidate" ] || [ -L "$candidate" ]; then
+            echo "::error::Consumer lock resolution did not produce a regular lockfile"; exit 1
+          fi
+          verified="$RUNNER_TEMP/verified-uv.lock"
+          cp "$candidate" "$verified"
           locked() {
             python3 -I -c 'import sys, tomllib; names = set(sys.argv[2:]); [print(p["name"], p["source"]["git"].rsplit("#", 1)[1]) for p in tomllib.load(open(sys.argv[1], "rb"))["package"] if p["name"] in names and "git" in p["source"]]' "$1" "${packages[@]}"
           }
-          locked uv.lock > "$RUNNER_TEMP/before.txt"
-          uv lock "${packages[@]/#/--upgrade-package=}"
-          locked uv.lock > "$RUNNER_TEMP/after.txt"
+          locked "$verified" > "$RUNNER_TEMP/after.txt"
           resolved=$(awk '$1 == "cavi-mcp-core" { print $2 }' "$RUNNER_TEMP/after.txt")
-          if [ -n "$CORE_SHA" ] && [ "$resolved" != "$CORE_SHA" ]; then
+          if [ "$resolved" != "$CORE_SHA" ]; then
             echo "::notice::Resolved core differs from this CI revision. Skipping the pin."
             exit 0
           fi
-          git diff --quiet -- uv.lock && exit 0
+          cmp -s uv.lock "$verified" && exit 0
+          image=$(docker build --quiet --build-arg "BASE_IMAGE=$image" - <<'DOCKERFILE'
+          ARG BASE_IMAGE
+          FROM ${BASE_IMAGE}
+          RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          )
+          if ! isolated bash -euc 'uv sync --locked --dev && uv run --locked ruff check scripts tests && uv run --locked python -m unittest discover -s tests'; then
+            echo "::error::Pinned consumer checks failed"; exit 1
+          fi
+          if [ ! -f "$candidate" ] || [ -L "$candidate" ] || ! cmp -s "$candidate" "$verified"; then
+            echo "::error::The consumer checks changed the resolved lockfile"; exit 1
+          fi
+          locked uv.lock > "$RUNNER_TEMP/before.txt"
           python3 -I -c 'import sys; a = dict(l.split() for l in open(sys.argv[1])); b = dict(l.split() for l in open(sys.argv[2])); print("\n".join("- %s %s -> %s" % (n, (a.get(n) or "new")[:7], v[:7]) for n, v in b.items() if a.get(n) != v))' "$RUNNER_TEMP/before.txt" "$RUNNER_TEMP/after.txt" > "$RUNNER_TEMP/pin-body.md"
-          echo "paths=uv.lock" >> "$GITHUB_OUTPUT"
+          cp "$verified" uv.lock
+          key=$({ git rev-parse HEAD; sha256sum uv.lock; } | sha256sum | cut -c1-12)
+          echo "branch=bot/pin-servers-$key" >> "$GITHUB_OUTPUT"
       - id: sync_npm
-        name: Resolve the npm consumer lockfile
+        name: Resolve and check the npm consumer lockfile
         if: matrix.consumer == 'ableton-mcp'
         working-directory: consumer
         env:
@@ -104,170 +153,90 @@ jobs:
             echo "::notice::The consumer does not depend on @cavi-ai/mcp-core on main. Skipping the pin."
             exit 0
           fi
-          locked() { jq -r '.packages["node_modules/@cavi-ai/mcp-core"].resolved // "" | split("#") | last' package-lock.json; }
-          before=$(locked)
-          cp package.json "$RUNNER_TEMP/package.json"
-          # The declared spec resolves again to the newest commit of its branch.
-          spec=$(jq -r '.dependencies["@cavi-ai/mcp-core"]' package.json)
-          npm install --ignore-scripts --no-audit --no-fund --package-lock-only "@cavi-ai/mcp-core@$spec"
-          cmp -s package.json "$RUNNER_TEMP/package.json" || { echo "::error::Consumer lock resolution changed package.json"; exit 1; }
-          resolved=$(locked)
-          if [ -n "$CORE_SHA" ] && [ "$resolved" != "$CORE_SHA" ]; then
+          # Only the copied checkout is mounted. Consumer code cannot write to the publishing checkout or runner commands.
+          scratch=$(mktemp -d "$RUNNER_TEMP/pin-checkout.XXXXXXXX")
+          cp -a . "$scratch"
+          # The full image carries git, which npm needs to resolve a git dependency.
+          image=node:26.13.0-trixie@sha256:438603bbb5cda404b9416f0b5c8026f61501ab911760d861ec28c36b5d675725
+          isolated() {
+            docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+              --mount "type=bind,source=$scratch,target=/consumer" --workdir /consumer --env HOME=/tmp \
+              "$image" "$@" >> "$RUNNER_TEMP/check.log" 2>&1
+          }
+          if ! isolated npm install --ignore-scripts --no-audit --no-fund "github:cavi-ai/mcp-core#main"; then
+            echo "::error::Consumer lock resolution failed"; exit 1
+          fi
+          candidate="$scratch/package-lock.json"
+          if [ ! -f "$candidate" ] || [ -L "$candidate" ]; then
+            echo "::error::Consumer lock resolution did not produce a regular lockfile"; exit 1
+          fi
+          if ! cmp -s package.json "$scratch/package.json"; then
+            echo "::error::Consumer lock resolution changed package.json"; exit 1
+          fi
+          verified="$RUNNER_TEMP/verified-package-lock.json"
+          cp "$candidate" "$verified"
+          locked() {
+            jq -r '.packages["node_modules/@cavi-ai/mcp-core"].resolved // "" | split("#") | last' "$1"
+          }
+          resolved=$(locked "$verified")
+          if [ "$resolved" != "$CORE_SHA" ]; then
             echo "::notice::Resolved core differs from this CI revision. Skipping the pin."
             exit 0
           fi
-          git diff --quiet -- package-lock.json && exit 0
+          cmp -s package-lock.json "$verified" && exit 0
+          image=$(docker build --quiet --build-arg "BASE_IMAGE=$image" - <<'DOCKERFILE'
+          ARG BASE_IMAGE
+          FROM ${BASE_IMAGE}
+          RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          )
+          if ! isolated bash -euc 'npm ci --ignore-scripts --no-audit --no-fund && npm run test:mcp'; then
+            echo "::error::Pinned consumer checks failed"; exit 1
+          fi
+          if [ ! -f "$candidate" ] || [ -L "$candidate" ] || ! cmp -s "$candidate" "$verified"; then
+            echo "::error::The consumer checks changed the resolved lockfile"; exit 1
+          fi
+          before=$(locked package-lock.json)
           echo "- @cavi-ai/mcp-core ${before:0:7} -> ${resolved:0:7}" > "$RUNNER_TEMP/pin-body.md"
-          echo "paths=package-lock.json" >> "$GITHUB_OUTPUT"
-      - id: patch
-        name: Record the pin
-        if: steps.sync_lock.outputs.paths || steps.sync_npm.outputs.paths
-        working-directory: consumer
-        env:
-          PATHS: ${{ steps.sync_lock.outputs.paths || steps.sync_npm.outputs.paths }}
-        run: |
-          set -euo pipefail
-          read -ra paths <<< "$PATHS"
-          git add -A -- "${paths[@]}"
-          mkdir -p "$RUNNER_TEMP/pin"
-          git diff --cached --binary > "$RUNNER_TEMP/pin/pin.patch"
-          cp ../base.txt "$RUNNER_TEMP/pin/base.txt"
-          cp "$RUNNER_TEMP/pin-body.md" "$RUNNER_TEMP/pin/body.md"
-          echo "$PATHS" > "$RUNNER_TEMP/pin/paths.txt"
-          echo "recorded=true" >> "$GITHUB_OUTPUT"
-      - name: Install the pinned dependencies
-        # Dependencies only: neither the consumer's build nor its scripts run while the token is configured.
-        if: steps.patch.outputs.recorded
-        working-directory: consumer
-        run: |
-          set -euo pipefail
-          if [ "$CONSUMER" = ableton-mcp ]; then
-            npm ci --ignore-scripts --no-audit --no-fund
-          else
-            uv sync --locked --dev --no-install-project
-          fi
-      - name: Drop the credential before consumer code runs
-        if: always()
-        run: git config --global --unset-all "http.$FORGEJO/.extraHeader" || true
-      - name: Check the pinned lockfile consumer
-        if: steps.patch.outputs.recorded && matrix.consumer == 'cavi-creative-marketing'
-        working-directory: consumer
-        # The macOS runner's ffmpeg carries the AudioToolbox encoders; the UI capture tests launch Chromium.
-        run: |
-          set -euo pipefail
-          uv sync --locked --dev
-          uv run --locked playwright install chromium
-          uv run --locked ruff check scripts tests
-          uv run --locked python -m unittest discover -s tests
-      - name: Check the pinned npm consumer
-        if: steps.patch.outputs.recorded && matrix.consumer == 'ableton-mcp'
-        working-directory: consumer
-        run: |
-          set -euo pipefail
-          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
-          npm run test:mcp
-      - name: Refuse a pin the checks changed
-        if: steps.patch.outputs.recorded
-        working-directory: consumer
-        run: |
-          set -euo pipefail
-          read -ra paths < "$RUNNER_TEMP/pin/paths.txt"
-          git add -A -- "${paths[@]}"
-          git diff --cached --binary | cmp -s - "$RUNNER_TEMP/pin/pin.patch" || { echo "::error::The consumer checks changed the pin"; exit 1; }
-      - uses: forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
-        if: steps.patch.outputs.recorded
-        with:
-          name: pin-${{ matrix.consumer }}
-          path: ${{ runner.temp }}/pin/
-          if-no-files-found: error
-
-  publish:
-    # Applies only the recorded pin to the consumer's checked base and merges it.
-    name: pin ${{ matrix.consumer }}
-    needs: [check]
-    if: always()
-    runs-on: linux-x64
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        consumer: ${{ fromJSON(inputs.consumers) }}
-    concurrency:
-      group: pin-${{ matrix.consumer }}
-      cancel-in-progress: false
-    env:
-      CONSUMER: ${{ matrix.consumer }}
-      FORGEJO: ${{ github.server_url }}
-      API: ${{ github.server_url }}/api/v1/repos/cavi-ai/${{ matrix.consumer }}
-    steps:
-      - uses: forgejo/download-artifact@1314311ddb542af343a82d478ac786ceada4143a # v5
-        id: pin
-        if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'cartoon-pipeline' && matrix.consumer != 'cavi-producer'
-        continue-on-error: true
-        with:
-          name: pin-${{ matrix.consumer }}
-          path: pin
-      - id: found
-        run: if [ -s pin/pin.patch ]; then echo "patch=true" >> "$GITHUB_OUTPUT"; else echo "No pin recorded for $CONSUMER"; fi
+          cp "$verified" package-lock.json
+          key=$({ git rev-parse HEAD; sha256sum package-lock.json; } | sha256sum | cut -c1-12)
+          echo "branch=bot/pin-servers-$key" >> "$GITHUB_OUTPUT"
       - name: Propose and merge the pin
-        if: steps.found.outputs.patch
+        if: steps.sync_submodules.outputs.branch || steps.sync_lock.outputs.branch || steps.sync_npm.outputs.branch
+        working-directory: consumer
         env:
-          TOKEN: ${{ secrets.token }}
+          BRANCH: ${{ steps.sync_submodules.outputs.branch || steps.sync_lock.outputs.branch || steps.sync_npm.outputs.branch }}
+          GH_TOKEN: ${{ secrets.token }}
         run: |
           set -euo pipefail
-          auth="Authorization: token $TOKEN"
-          api() { curl -fsS -H "$auth" -H 'Content-Type: application/json' "$@"; }
-          base=$(cat pin/base.txt)
-          read -ra paths < pin/paths.txt
-          git -c "http.$FORGEJO/.extraHeader=$auth" clone -q "$FORGEJO/cavi-ai/$CONSUMER" consumer
-          cd consumer
-          git config "http.$FORGEJO/.extraHeader" "$auth"
-          if [ "$(git rev-parse HEAD)" != "$base" ]; then
-            echo "::notice::$CONSUMER main moved since the check. The next green main pins it."
-            exit 0
+          case "$CONSUMER" in
+            game-art-pipeline) paths=(.gitmodules pyproject.toml uv.lock servers plugin.json .claude-plugin .codex-plugin) ;;
+            cartoon-pipeline|cavi-creative-marketing) paths=(uv.lock) ;;
+            ableton-mcp) paths=(package-lock.json) ;;
+          esac
+          gh auth setup-git --hostname github.com
+          git add -A -- "${paths[@]}"
+          head=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)
+          if [ -z "$head" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -q -c "$BRANCH"
+            git commit -q -m "chore: pin servers to main"
+            head=$(git rev-parse HEAD)
+            git push -q origin "$BRANCH" > /dev/null 2>&1
+          elif [ "$CONSUMER" != game-art-pipeline ]; then
+            git fetch -q --no-tags origin "refs/heads/$BRANCH"
+            test "$(git rev-parse FETCH_HEAD)" = "$head"
+            test "$(git rev-parse FETCH_HEAD^)" = "$(git rev-parse HEAD)"
+            git diff --cached --quiet FETCH_HEAD
           fi
-          git apply --cached ../pin/pin.patch
-          while read -r changed; do
-            ok=false
-            for allowed in "${paths[@]}"; do
-              case "$changed" in "$allowed"|"$allowed"/*) ok=true ;; esac
+          if [ -z "$(gh pr list --head "$BRANCH" --state all --json number -q '.[0].number')" ]; then
+            for old in $(gh pr list --state open --json number,headRefName -q '.[] | select(.headRefName | startswith("bot/pin-servers-")) | .number'); do
+              gh pr close "$old" --delete-branch --comment "Superseded by a newer server pin." > /dev/null 2>&1
             done
-            "$ok" || { echo "::error::The pin changes $changed"; exit 1; }
-          done < <(git diff --cached --name-only)
-          key=$({ echo "$base"; sha256sum ../pin/pin.patch; } | sha256sum | cut -c1-12)
-          branch="bot/pin-servers-$key"
-          git config user.name "cavi-ai pin bot"
-          git config user.email "pin-bot@noreply.cavi-ai.xyz"
-          git commit -q -m "chore: pin servers to main"
-          head=$(git rev-parse HEAD)
-          remote=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
-          if [ -z "$remote" ]; then
-            git push -q origin "HEAD:refs/heads/$branch"
-          else
-            git fetch -q --no-tags origin "refs/heads/$branch"
-            git diff --quiet "$head" FETCH_HEAD || { echo "::error::$branch holds another pin"; exit 1; }
-            head=$remote
+            gh pr create --head "$BRANCH" --title "chore: pin servers to main" --body-file "$RUNNER_TEMP/pin-body.md" > /dev/null
           fi
-          open=$(api "$API/pulls?state=open&limit=50")
-          number=$(echo "$open" | jq -r --arg b "$branch" '[.[] | select(.head.ref == $b) | .number][0] // empty')
-          if [ -z "$number" ]; then
-            echo "$open" | jq -r --arg b "$branch" '.[] | select((.head.ref | startswith("bot/pin-servers-")) and .head.ref != $b) | "\(.number) \(.head.ref)"' \
-              | while read -r old ref; do
-                  api -X PATCH "$API/pulls/$old" -d '{"state":"closed"}' > /dev/null
-                  api -X DELETE "$API/branches/$ref" > /dev/null || true
-                  echo "Closed superseded #$old"
-                done
-            number=$(jq -n --arg h "$branch" --rawfile b ../pin/body.md '{title: "chore: pin servers to main", head: $h, base: "main", body: $b}' \
-              | api -X POST "$API/pulls" -d @- | jq -r .number)
+          if [ -n "$(gh pr list --head "$BRANCH" --state open --json number -q '.[0].number')" ]; then
+            gh pr merge "$BRANCH" --squash --match-head-commit "$head" > /dev/null
           fi
-          merge=$(jq -n --arg h "$head" '{Do: "squash", head_commit_id: $h, delete_branch_after_merge: true}')
-          # Forgejo answers 405 until it has computed the new pull request's mergeability.
-          for attempt in 1 2 3 4 5 6; do
-            if echo "$merge" | api -X POST "$API/pulls/$number/merge" -d @- > /dev/null; then
-              echo "Merged #$number into $CONSUMER main"
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "::error::#$number did not merge"
-          exit 1
