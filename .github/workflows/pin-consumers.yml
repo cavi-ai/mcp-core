@@ -65,6 +65,8 @@ jobs:
         run: |
           set -euo pipefail
           git config --global "http.$FORGEJO/.extraHeader" "Authorization: token $TOKEN"
+          # Public dependency URLs resolve here, so a pin never waits on the public mirror.
+          git config --global "url.$FORGEJO/cavi-ai/.insteadOf" "https://git.cavi-ai.xyz/cavi-ai/"
           git clone -q --recurse-submodules "$FORGEJO/cavi-ai/$CONSUMER" consumer
           git -C consumer rev-parse HEAD > base.txt
       - id: sync_lock
