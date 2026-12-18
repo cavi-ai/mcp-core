@@ -9,9 +9,10 @@ on:
         required: true
         type: string
       core_sha:
-        description: The core commit checked by the caller's CI jobs.
-        required: true
+        description: The core commit checked by the caller's CI jobs. A consumer whose lock resolves another core is skipped.
+        required: false
         type: string
+        default: ""
     secrets:
       token:
         description: "Fine-grained token: contents read on the server repos; contents and pull requests write on the consumers."
@@ -118,7 +119,7 @@ jobs:
           }
           locked "$verified" > "$RUNNER_TEMP/after.txt"
           resolved=$(awk '$1 == "cavi-mcp-core" { print $2 }' "$RUNNER_TEMP/after.txt")
-          if [ "$resolved" != "$CORE_SHA" ]; then
+          if [ -n "$CORE_SHA" ] && [ "$resolved" != "$CORE_SHA" ]; then
             echo "::notice::Resolved core differs from this CI revision. Skipping the pin."
             exit 0
           fi
@@ -179,7 +180,7 @@ jobs:
             jq -r '.packages["node_modules/@cavi-ai/mcp-core"].resolved // "" | split("#") | last' "$1"
           }
           resolved=$(locked "$verified")
-          if [ "$resolved" != "$CORE_SHA" ]; then
+          if [ -n "$CORE_SHA" ] && [ "$resolved" != "$CORE_SHA" ]; then
             echo "::notice::Resolved core differs from this CI revision. Skipping the pin."
             exit 0
           fi

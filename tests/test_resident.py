@@ -166,8 +166,10 @@ class ResidentTests(unittest.TestCase):
     def test_dead_or_reused_resident_without_result_remains_unresolved(self):
         from cavi_mcp_core import resident
 
-        self.start()
+        handle = self.start()
         resident.wait(self.directory, timeout=10)
+        # The resident writes its result before it exits.
+        self.assert_exited(handle["pid"])
         (self.directory / "result.json").unlink()
         with patch.object(resident.processes, "inspect", return_value={"birth": "different"}):
             self.assertEqual(resident.inspect(self.directory)["state"], "unresolved")

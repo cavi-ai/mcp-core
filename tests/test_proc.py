@@ -29,10 +29,11 @@ def alive(pid: int) -> bool:
     except PermissionError:
         return True
     # A zombie still answers; read its state where the platform shows it.
-    status = Path(f"/proc/{pid}/status")
-    if status.is_file():
-        return "\nState:\tZ" not in status.read_text()
-    return True
+    try:
+        return "\nState:\tZ" not in Path(f"/proc/{pid}/status").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        # Reaped since the signal, or a platform without /proc.
+        return not Path("/proc/self/status").is_file()
 
 
 def wait_gone(pid: int, seconds: float = 5.0) -> bool:
