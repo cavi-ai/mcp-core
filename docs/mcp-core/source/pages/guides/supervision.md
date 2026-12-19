@@ -25,7 +25,7 @@ importing unrelated ambient environment values.
 The receipt includes `exit_code`, `error`, `cleanup_error`, `registered_groups`, `peak_rss_kib` and
 elapsed `seconds`. Cleanup uncertainty requires retaining the resource reservation and records.
 Admission, workload inputs and final application reports stay with the consuming adapter;
-[agent-sessions](https://git.cavi-ai.xyz/cavi-ai/agent-sessions) supplies queue state.
+[agent-sessions](https://github.com/cavi-ai/agent-sessions) supplies queue state.
 
 For a neutral Python command with retained records:
 

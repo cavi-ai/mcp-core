@@ -24,7 +24,7 @@ from cavi_mcp_core.contracts import Result
 ## Work from a checkout
 
 ```sh
-git clone https://git.cavi-ai.xyz/cavi-ai/mcp-core.git
+git clone https://github.com/cavi-ai/mcp-core.git
 cd mcp-core
 uv sync --locked --dev
 ```
