@@ -23,19 +23,20 @@ classifiers = [
 ]
 requires-python = ">=3.15"
 dependencies = [
-    "mcp[skills]>=2.4,<3",
+    "mcp>=2.3,<3",
     "pydantic>=2.11,<3",
 ]
 
 [project.optional-dependencies]
 media = ["pillow>=13.0,<14"]
+skills = ["mcp[skills]>=2.4,<3"]
 
 [project.urls]
 Homepage = "https://cavi-ai.xyz/products/mcp-core/"
 Issues = "https://cavi-ai.xyz/about/"
 
 [dependency-groups]
-dev = ["jsonschema>=4.26,<5", "pillow>=13.0,<14", "ruff>=0.14,<1"]
+dev = ["jsonschema>=4.26,<5", "mcp[skills]>=2.4,<3", "pillow>=13.0,<14", "ruff>=0.14,<1"]
 
 # The version comes from the git tag: vX.Y.Z builds X.Y.Z, later commits X.Y.(Z+1).devN+g<sha>.
 [tool.hatch.version]

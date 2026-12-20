@@ -4,9 +4,8 @@ import functools
 import inspect
 import logging
 from importlib.metadata import version
+from os import PathLike
 
-from mcp.extensions.skills.catalog import SkillSource
-from mcp.extensions.skills.server import Skills
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import ToolAnnotations
@@ -88,16 +87,22 @@ class Server(MCPServer):
     ``package`` names the distribution whose version the server reports. ``anticipated``
     lists the exceptions whose text reaches the caller; ``()`` leaves tool errors to the
     SDK. ``compact=False`` publishes the SDK's schemas unchanged. ``skills`` serves an
-    explicit Agent Skills directory or SDK catalog alongside existing resources.
+    explicit Agent Skills directory alongside existing resources.
     """
 
     def __init__(self, name: str, *, package: str | None = None,
                  anticipated: tuple[type[BaseException], ...] = ANTICIPATED,
-                 compact: bool = True, skills: SkillSource | None = None, **kwargs):
+                 compact: bool = True, skills: str | PathLike[str] | None = None, **kwargs):
         if package is not None:
             kwargs.setdefault("version", version(package))
         if skills is not None:
-            kwargs["extensions"] = [*(kwargs.get("extensions") or ()), Skills(skills)]
+            try:
+                from mcp.extensions.skills.server import Skills
+
+                extension = Skills(skills)
+            except ImportError as exc:
+                raise ImportError("Install cavi-mcp-core[skills] to serve Agent Skills") from exc
+            kwargs["extensions"] = [*(kwargs.get("extensions") or ()), extension]
         super().__init__(name, **kwargs)
         self.anticipated_errors = tuple(anticipated)
         self.compact_schemas = compact

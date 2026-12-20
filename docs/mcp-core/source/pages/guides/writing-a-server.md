@@ -59,6 +59,7 @@ Call the status tool with an empty object. Report ready only if it returns ready
 
 Include the whole directory in your server package. Keep references relative to
 `SKILL.md`, for example `references/readiness.md`. Use the same directory in either runtime.
+For Python, run `uv add "cavi-mcp-core[skills]"` first.
 
 ```python
 from pathlib import Path

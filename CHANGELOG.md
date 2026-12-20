@@ -13,7 +13,7 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 
 ### Changed
 
-- Python now requires MCP SDK 2.4 or later in the 2.x series, including its Skills support.
+- Install `cavi-mcp-core[skills]` to serve skills with Python SDK 2.4 or later in the 2.x series. Tool-only servers can keep SDK 2.3.
 - Consumer updates check resolved pins in isolation before merging. Git upgrades include marker-specific sources and verify private dependencies against the existing lockfile.
 
 ### Fixed
