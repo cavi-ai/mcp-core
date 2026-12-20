@@ -78,6 +78,7 @@ Tool schemas declare `type: "object"` at the top level and are compiled with Ajv
 
 ## Bundle Agent Skills
 
+For Python, install `uv add "cavi-mcp-core[skills]"`.
 Pass the directory containing your skills to Python `Server(..., skills=folder)` or Node
 `runStdio({ ...options, skills: folder })`. Both [example servers](examples/) use the same
 [check-status skill](examples/skills/check-status/SKILL.md). Leave `skills` unset to publish none.

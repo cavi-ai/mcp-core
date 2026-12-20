@@ -3,7 +3,7 @@
 ## Requirements
 
 - Python 3.15 or later and [uv](https://docs.astral.sh/uv/).
-- MCP Python SDK 2.4 or later in the 2.x series with Skills support and Pydantic 2, installed with the package.
+- MCP Python SDK 2.3 or later in the 2.x series and Pydantic 2, installed with the package.
 - Process supervision and launch registration need Linux or macOS; process inspection needs macOS.
 
 ## Add it to a server project
@@ -13,6 +13,8 @@ uv add cavi-mcp-core
 ```
 
 The `media` module reads PNG frames with Pillow; add it with `uv add "cavi-mcp-core[media]"`.
+To serve [Agent Skills](../guides/writing-a-server.md#bundle-agent-skills), use
+`uv add "cavi-mcp-core[skills]"`. This selects MCP SDK 2.4 or later in the 2.x series with YAML support.
 
 The package has no command of its own. Import its modules from your server:
 

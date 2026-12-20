@@ -11,7 +11,7 @@ to the latest minor release and `main`.
 ## Package requirements
 
 - Python 3.15 or later.
-- MCP Python SDK 2.4 or later in the 2.x series with Skills support and Pydantic 2.
+- MCP Python SDK 2.3 or later in the 2.x series and Pydantic 2. The optional `skills` extra requires SDK 2.4 or later.
 - The separate Node stdio package requires Node 26 or later.
 - Process supervision and launch registration: Linux or macOS. Process inspection: macOS.
 
