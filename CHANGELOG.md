@@ -4,10 +4,21 @@ Versions come from git tags; a pull request adds its lines under Unreleased and 
 
 ## Unreleased
 
-- CI dispatches `server-merged` to cartoon-pipeline and `core-released` to character-animator-mcp, alongside the existing consumers.
-- The reusable `pin-consumers` workflow moves a consumer's server pins to main, checks the pinned consumer and merges the pin; CI calls it in place of the `server-merged` dispatch.
-- The Node stdio server validates tool arguments, results, and request IDs and stops reading on output disconnect.
-- `pin-consumers` upgrades Git sources including marker-specific entries, verifies private dependencies against the existing lockfile, and installs Chromium for consumers that lock Playwright.
+## 0.1.9 - 2026-12-20
+
+### Added
+
+- Python `Server` and Node `runStdio` can serve a shared Agent Skills directory. Pass `skills` to expose instructions and supporting files through the beta MCP Skills extension. Hosts can verify each file against its manifest.
+- The Node stdio server supports MCP 2026-07-28 discovery, strict tool schemas, cancellation and the same structured failures as Python. The Node package installs from the Git repository and has its own version.
+
+### Changed
+
+- Python now requires MCP SDK 2.4 or later in the 2.x series, including its Skills support.
+- Consumer updates check resolved pins in isolation before merging. Git upgrades include marker-specific sources and verify private dependencies against the existing lockfile.
+
+### Fixed
+
+- `files.digest()` detects permission changes during hashing even when the filesystem reports the same timestamp.
 
 ## 0.1.8 - 2026-11-19
 

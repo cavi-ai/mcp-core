@@ -45,7 +45,7 @@ stdio, calls `status` and prints `{"ready": true}`. The
 
 ## Node
 
-`@cavi-ai/mcp-core` in `packages/node` is the stdio MCP server layer for Node tool servers: request validation, `initialize`, `ping`, `tools/list` and `tools/call` routing, JSON-RPC errors, request cancellation and ordered replies. It shares the Python core's annotations and failure result (`tests/fixtures/failure-result.json`).
+`@cavi-ai/mcp-core` serves tools over stdio with MCP 2026-07-28 discovery, request validation and cancellation. It shares the Python core's annotations and structured failures.
 
 ```sh
 npm install github:cavi-ai/mcp-core#main
@@ -67,7 +67,6 @@ const status = {
 await runStdio({
   name: "status-example",
   version: "0.1.0",
-  protocolVersion: "2025-06-18",
   instructions: "Read readiness.",
   tools: [status],
 });
@@ -76,6 +75,16 @@ await runStdio({
 A handler that throws `OperationRejected` or `OperationUnknown` returns the structured failure. Any other error is a defect: the caller gets a generic message and the details go to stderr. `createRouter` exposes the same routing for one request at a time. A server with its own router passes `runStdio({ route })`, and `route(request, { signal })` answers each request.
 
 Tool schemas declare `type: "object"` at the top level and are compiled with Ajv in strict mode, so registration rejects unknown keywords. Invalid arguments get JSON-RPC error `-32602`, with the validation errors, before the handler runs. A successful result must match `outputSchema` when supplied. Without it, objects produce both text and structured content, and other values produce text only.
+
+## Bundle Agent Skills
+
+Pass the directory containing your skills to Python `Server(..., skills=folder)` or Node
+`runStdio({ ...options, skills: folder })`. Both [example servers](examples/) use the same
+[check-status skill](examples/skills/check-status/SKILL.md). Leave `skills` unset to publish none.
+
+Hosts discover instructions and verify supporting files through the
+[MCP Skills extension](https://skills.extensions.modelcontextprotocol.io/).
+See [how to package a skill](docs/mcp-core/source/pages/guides/writing-a-server.md#bundle-agent-skills).
 
 ## Shared foundations
 

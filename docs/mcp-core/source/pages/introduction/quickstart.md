@@ -20,7 +20,8 @@ stdio. Exiting the client closes that server. No application, model, account or 
 needed. The example checks the server connection; it does not establish any consuming application's
 behavior.
 
-The server is a few lines:
+The example also serves a [bundled skill](../guides/writing-a-server.md#bundle-agent-skills).
+For just the tool, use this minimal server.
 
 ```python
 from cavi_mcp_core.server import READ_ONLY, Server
