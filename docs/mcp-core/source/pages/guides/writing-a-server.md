@@ -40,6 +40,53 @@ if __name__ == "__main__":
 Called directly, `Server.call_tool` raises instead of returning a failure, and a decorated tool function
 stays the original coroutine, so tests see the original exception types.
 
+## Bundle Agent Skills
+
+Use a skill for instructions that span several calls or need supporting files. Keep the
+tool description short enough for a client that only lists tools.
+
+Put each [Agent Skill](https://agentskills.io/specification) in its own directory under
+`skills/`. For example, save this as `skills/check-status/SKILL.md` alongside the server.
+
+```markdown
+---
+name: check-status
+description: Check whether the server is ready to accept work.
+---
+
+Call the status tool with an empty object. Report ready only if it returns ready=true.
+```
+
+Include the whole directory in your server package. Keep references relative to
+`SKILL.md`, for example `references/readiness.md`. Use the same directory in either runtime.
+
+```python
+from pathlib import Path
+from cavi_mcp_core.server import Server
+
+mcp = Server("status-example", skills=Path(__file__).with_name("skills"))
+```
+
+```js
+import { join } from "node:path";
+import { runStdio } from "@cavi-ai/mcp-core";
+
+await runStdio({
+  name: "status-example",
+  version: "1.0.0",
+  skills: join(import.meta.dirname, "skills"),
+});
+```
+
+With `skills` set, both servers advertise the beta
+[MCP Skills extension](https://skills.extensions.modelcontextprotocol.io/).
+Hosts use `skills/list` or `skills/get` to obtain the manifest, then `resources/read` to fetch
+each file and check its byte length and SHA-256 digest. Reading a skill runs no scripts.
+Keep secrets and unrelated files outside skill directories. Omit `skills` to leave discovery off.
+
+Node `runStdio` negotiates MCP by default, including `server/discover` for 2026-07-28 clients.
+With skills enabled, let the SDK negotiate the version. A custom `route` owns its own resources.
+
 ## Annotations
 
 `READ_ONLY`, `WRITES` and `DESTRUCTIVE` are the tool annotations, chosen by what a tool does to the world:

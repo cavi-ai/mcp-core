@@ -1,4 +1,7 @@
 import { createInterface } from "node:readline";
+import { McpServer, ProtocolError } from "@modelcontextprotocol/server";
+import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
+import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { OperationRejected, OperationUnknown, failure } from "./contracts.mjs";
 import { isObject, schemaCompiler } from "./schema.mjs";
 
@@ -72,11 +75,43 @@ export function createRouter({ name, version, protocolVersion, instructions, too
   };
 }
 
-/**
- * Serves newline-delimited JSON-RPC until input ends or output disconnects.
- * `route(request, { signal })` defaults to `createRouter(options)`; a server with its own router passes it.
- */
-export async function runStdio({ input = process.stdin, output = process.stdout, route, ...options }) {
+// The SDK owns discovery, version negotiation, resource reads and skill manifests.
+// Keep tool validation and failure handling identical to the standalone router.
+async function serveNegotiated(input, output, options, skills) {
+  const route = createRouter(options);
+  const extensions = skills === undefined ? [] : [await loadSkills(skills, { strict: true })];
+  const transport = new StdioServerTransport(input, output);
+  const { promise, resolve } = Promise.withResolvers();
+  const handle = serveStdio(() => {
+    const mcp = new McpServer({ name: options.name, version: options.version }, {
+      instructions: options.instructions, capabilities: { tools: {} }, extensions,
+    });
+    for (const method of ["tools/list", "tools/call"]) {
+      mcp.server.setRequestHandler(method, async (request, ctx) => {
+        const reply = await route({ ...request, id: ctx.mcpReq.id }, { signal: ctx.mcpReq.signal });
+        if (reply.error) throw new ProtocolError(reply.error.code, reply.error.message);
+        return reply.result;
+      });
+    }
+    return mcp;
+  }, { transport });
+  const closed = transport.onclose;
+  transport.onclose = () => { closed(); resolve(); };
+  output.once("close", resolve);
+  try {
+    await promise;
+  } finally {
+    output.off("close", resolve);
+    await handle.close();
+  }
+}
+
+/** Negotiate MCP by default. Preserve caller-owned routes and fixed-version tool servers. */
+export async function runStdio({ input = process.stdin, output = process.stdout, route, skills, ...options }) {
+  if (route && skills !== undefined) throw new TypeError("A custom route owns its own skill resources");
+  if (!route && (skills !== undefined || !options.protocolVersion || options.protocolVersion === "2026-07-28")) {
+    return serveNegotiated(input, output, options, skills);
+  }
   route ??= createRouter(options);
   const lines = createInterface({ input, crlfDelay: Infinity });
   const pending = new Map();
