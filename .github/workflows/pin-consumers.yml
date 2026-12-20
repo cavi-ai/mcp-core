@@ -83,6 +83,25 @@ jobs:
           token: ${{ secrets.token }}
           persist-credentials: false
           path: consumer
+      - name: Check out the pin helper
+        if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'ableton-mcp'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cavi-ai/mcp-core
+          ref: ${{ github.repository == 'cavi-ai/mcp-core' && github.sha || 'main' }}
+          persist-credentials: false
+          sparse-checkout: scripts/pin_sources.py
+          sparse-checkout-cone-mode: false
+          path: core
+      - name: Prepare Git mirrors and upgrade list
+        if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'ableton-mcp'
+        env:
+          GH_TOKEN: ${{ secrets.token }}
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          mkdir "$RUNNER_TEMP/git-mirrors"
+          python3 -I core/scripts/pin_sources.py consumer "$RUNNER_TEMP/git-mirrors" > "$RUNNER_TEMP/packages.txt"
       - id: sync_lock
         name: Resolve and check the consumer lockfile
         if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'ableton-mcp'
@@ -91,18 +110,16 @@ jobs:
           CORE_SHA: ${{ inputs.core_sha }}
         run: |
           set -euo pipefail
-          case "$CONSUMER" in
-            cavi-creative-marketing) packages=(cavi-mcp-core mlx-agent cavi-pipeline) ;;
-            cartoon-pipeline) packages=(cavi-mcp-core mlx-agent cavi-adobe-mcp cavi-character-animator-mcp) ;;
-            *) echo "::error::No pin steps for this consumer"; exit 1 ;;
-          esac
-          # Only the copied checkout is mounted. Consumer code cannot write to the publishing checkout or runner commands.
+          mapfile -t packages < "$RUNNER_TEMP/packages.txt"
+          mirrors="$RUNNER_TEMP/git-mirrors"
+          # Only the copied checkout and the mirrors are mounted. Consumer code cannot write to the publishing checkout or runner commands.
           scratch=$(mktemp -d "$RUNNER_TEMP/pin-checkout.XXXXXXXX")
           cp -a . "$scratch"
           image=ghcr.io/astral-sh/uv:0.13.6-python3.15-trixie@sha256:f68dfb3eaf23a53afb5f74833bdacc0ce586d69f8063c48f9f3ebbe42e048e4a
           isolated() {
             docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
               --mount "type=bind,source=$scratch,target=/consumer" --workdir /consumer --env HOME=/tmp \
+              --mount "type=bind,source=$mirrors,target=/mirrors,readonly" --env GIT_CONFIG_GLOBAL=/mirrors/gitconfig \
               "$image" "$@" >> "$RUNNER_TEMP/check.log" 2>&1
           }
           if ! isolated uv lock "${packages[@]/#/--upgrade-package=}"; then
@@ -118,16 +135,21 @@ jobs:
             python3 -I -c 'import sys, tomllib; names = set(sys.argv[2:]); [print(p["name"], p["source"]["git"].rsplit("#", 1)[1]) for p in tomllib.load(open(sys.argv[1], "rb"))["package"] if p["name"] in names and "git" in p["source"]]' "$1" "${packages[@]}"
           }
           locked "$verified" > "$RUNNER_TEMP/after.txt"
-          resolved=$(awk '$1 == "cavi-mcp-core" { print $2 }' "$RUNNER_TEMP/after.txt")
+          resolved=$(awk '$1 == "cavi-mcp-core" { print $2 }' "$RUNNER_TEMP/after.txt" | sort -u)
           if [ -n "$CORE_SHA" ] && [ "$resolved" != "$CORE_SHA" ]; then
             echo "::notice::Resolved core differs from this CI revision. Skipping the pin."
             exit 0
           fi
           cmp -s uv.lock "$verified" && exit 0
-          image=$(docker build --quiet --build-arg "BASE_IMAGE=$image" - <<'DOCKERFILE'
+          # A consumer that locks Playwright gets the Chromium build of that version.
+          playwright=$(python3 -I -c 'import sys, tomllib; print(next((p["version"] for p in tomllib.load(open(sys.argv[1], "rb"))["package"] if p["name"] == "playwright"), ""))' "$verified")
+          image=$(docker build --quiet --build-arg "BASE_IMAGE=$image" --build-arg "PLAYWRIGHT=$playwright" - <<'DOCKERFILE'
           ARG BASE_IMAGE
           FROM ${BASE_IMAGE}
+          ARG PLAYWRIGHT
+          ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
           RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+              && if [ -n "$PLAYWRIGHT" ]; then uvx "playwright@$PLAYWRIGHT" install --with-deps --only-shell chromium; fi \
               && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
           )
