@@ -83,38 +83,35 @@ jobs:
           token: ${{ secrets.token }}
           persist-credentials: false
           path: consumer
+      - name: Check out the pin helper
+        if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'ableton-mcp'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cavi-ai/mcp-core
+          ref: ${{ github.repository == 'cavi-ai/mcp-core' && github.sha || 'main' }}
+          persist-credentials: false
+          sparse-checkout: scripts/pin_sources.py
+          sparse-checkout-cone-mode: false
+          path: core
+      - name: Prepare Git mirrors and upgrade list
+        if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'ableton-mcp'
+        env:
+          GH_TOKEN: ${{ secrets.token }}
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          mkdir "$RUNNER_TEMP/git-mirrors"
+          python3 -I core/scripts/pin_sources.py consumer "$RUNNER_TEMP/git-mirrors" > "$RUNNER_TEMP/packages.txt"
       - id: sync_lock
         name: Resolve and check the consumer lockfile
         if: matrix.consumer != 'game-art-pipeline' && matrix.consumer != 'ableton-mcp'
         working-directory: consumer
         env:
           CORE_SHA: ${{ inputs.core_sha }}
-          GH_TOKEN: ${{ secrets.token }}
         run: |
           set -euo pipefail
-          # Every git source the consumer declares follows its main.
-          packages=($(python3 -I -c 'import tomllib; print(*(n for n, s in tomllib.load(open("pyproject.toml", "rb"))["tool"]["uv"]["sources"].items() if "git" in s))'))
-          [ "${#packages[@]}" -gt 0 ] || { echo "::error::No git sources to pin in this consumer"; exit 1; }
-          # Private cavi-ai git sources resolve from read-only mirrors, so the token never enters the container.
-          mirrors=$(mktemp -d "$RUNNER_TEMP/git-mirrors.XXXXXXXX")
-          auth="$RUNNER_TEMP/mirror-auth.gitconfig"
-          (umask 077 && git config --file "$auth" url."https://x-access-token:${GH_TOKEN}@github.com/cavi-ai/".insteadOf "https://github.com/cavi-ai/")
-          touch "$mirrors/gitconfig"
-          for url in $(grep -ohE 'https://github\.com/cavi-ai/[A-Za-z0-9._-]+' pyproject.toml uv.lock | sort -u); do
-            if GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null git ls-remote "$url" HEAD > /dev/null 2>&1; then
-              continue
-            fi
-            repo=${url##*/}
-            repo=${repo%.git}
-            if [ ! -d "$mirrors/$repo.git" ]; then
-              if ! GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL="$auth" git clone -q --mirror "https://github.com/cavi-ai/$repo.git" "$mirrors/$repo.git" > /dev/null 2>&1; then
-                echo "::error::The consumer token cannot read a private git source of $CONSUMER"; exit 1
-              fi
-              git -C "$mirrors/$repo.git" remote remove origin > /dev/null 2>&1
-            fi
-            git config --file "$mirrors/gitconfig" --add "url.file:///mirrors/$repo.git.insteadOf" "$url"
-          done
-          rm "$auth"
+          mapfile -t packages < "$RUNNER_TEMP/packages.txt"
+          mirrors="$RUNNER_TEMP/git-mirrors"
           # Only the copied checkout and the mirrors are mounted. Consumer code cannot write to the publishing checkout or runner commands.
           scratch=$(mktemp -d "$RUNNER_TEMP/pin-checkout.XXXXXXXX")
           cp -a . "$scratch"
@@ -138,7 +135,7 @@ jobs:
             python3 -I -c 'import sys, tomllib; names = set(sys.argv[2:]); [print(p["name"], p["source"]["git"].rsplit("#", 1)[1]) for p in tomllib.load(open(sys.argv[1], "rb"))["package"] if p["name"] in names and "git" in p["source"]]' "$1" "${packages[@]}"
           }
           locked "$verified" > "$RUNNER_TEMP/after.txt"
-          resolved=$(awk '$1 == "cavi-mcp-core" { print $2 }' "$RUNNER_TEMP/after.txt")
+          resolved=$(awk '$1 == "cavi-mcp-core" { print $2 }' "$RUNNER_TEMP/after.txt" | sort -u)
           if [ -n "$CORE_SHA" ] && [ "$resolved" != "$CORE_SHA" ]; then
             echo "::notice::Resolved core differs from this CI revision. Skipping the pin."
             exit 0
