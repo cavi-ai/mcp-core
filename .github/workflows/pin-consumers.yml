@@ -89,20 +89,40 @@ jobs:
         working-directory: consumer
         env:
           CORE_SHA: ${{ inputs.core_sha }}
+          GH_TOKEN: ${{ secrets.token }}
         run: |
           set -euo pipefail
-          case "$CONSUMER" in
-            cavi-creative-marketing) packages=(cavi-mcp-core mlx-agent cavi-pipeline) ;;
-            cartoon-pipeline) packages=(cavi-mcp-core mlx-agent cavi-adobe-mcp cavi-character-animator-mcp) ;;
-            *) echo "::error::No pin steps for this consumer"; exit 1 ;;
-          esac
-          # Only the copied checkout is mounted. Consumer code cannot write to the publishing checkout or runner commands.
+          # Every git source the consumer declares follows its main.
+          packages=($(python3 -I -c 'import tomllib; print(*(n for n, s in tomllib.load(open("pyproject.toml", "rb"))["tool"]["uv"]["sources"].items() if "git" in s))'))
+          [ "${#packages[@]}" -gt 0 ] || { echo "::error::No git sources to pin in this consumer"; exit 1; }
+          # Private cavi-ai git sources resolve from read-only mirrors, so the token never enters the container.
+          mirrors=$(mktemp -d "$RUNNER_TEMP/git-mirrors.XXXXXXXX")
+          auth="$RUNNER_TEMP/mirror-auth.gitconfig"
+          (umask 077 && git config --file "$auth" url."https://x-access-token:${GH_TOKEN}@github.com/cavi-ai/".insteadOf "https://github.com/cavi-ai/")
+          touch "$mirrors/gitconfig"
+          for url in $(grep -ohE 'https://github\.com/cavi-ai/[A-Za-z0-9._-]+' pyproject.toml uv.lock | sort -u); do
+            if GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null git ls-remote "$url" HEAD > /dev/null 2>&1; then
+              continue
+            fi
+            repo=${url##*/}
+            repo=${repo%.git}
+            if [ ! -d "$mirrors/$repo.git" ]; then
+              if ! GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL="$auth" git clone -q --mirror "https://github.com/cavi-ai/$repo.git" "$mirrors/$repo.git" > /dev/null 2>&1; then
+                echo "::error::The consumer token cannot read a private git source of $CONSUMER"; exit 1
+              fi
+              git -C "$mirrors/$repo.git" remote remove origin > /dev/null 2>&1
+            fi
+            git config --file "$mirrors/gitconfig" --add "url.file:///mirrors/$repo.git.insteadOf" "$url"
+          done
+          rm "$auth"
+          # Only the copied checkout and the mirrors are mounted. Consumer code cannot write to the publishing checkout or runner commands.
           scratch=$(mktemp -d "$RUNNER_TEMP/pin-checkout.XXXXXXXX")
           cp -a . "$scratch"
           image=ghcr.io/astral-sh/uv:0.13.6-python3.15-trixie@sha256:f68dfb3eaf23a53afb5f74833bdacc0ce586d69f8063c48f9f3ebbe42e048e4a
           isolated() {
             docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
               --mount "type=bind,source=$scratch,target=/consumer" --workdir /consumer --env HOME=/tmp \
+              --mount "type=bind,source=$mirrors,target=/mirrors,readonly" --env GIT_CONFIG_GLOBAL=/mirrors/gitconfig \
               "$image" "$@" >> "$RUNNER_TEMP/check.log" 2>&1
           }
           if ! isolated uv lock "${packages[@]/#/--upgrade-package=}"; then
@@ -124,10 +144,15 @@ jobs:
             exit 0
           fi
           cmp -s uv.lock "$verified" && exit 0
-          image=$(docker build --quiet --build-arg "BASE_IMAGE=$image" - <<'DOCKERFILE'
+          # A consumer that locks Playwright gets the Chromium build of that version.
+          playwright=$(python3 -I -c 'import sys, tomllib; print(next((p["version"] for p in tomllib.load(open(sys.argv[1], "rb"))["package"] if p["name"] == "playwright"), ""))' "$verified")
+          image=$(docker build --quiet --build-arg "BASE_IMAGE=$image" --build-arg "PLAYWRIGHT=$playwright" - <<'DOCKERFILE'
           ARG BASE_IMAGE
           FROM ${BASE_IMAGE}
+          ARG PLAYWRIGHT
+          ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
           RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+              && if [ -n "$PLAYWRIGHT" ]; then uvx "playwright@$PLAYWRIGHT" install --with-deps --only-shell chromium; fi \
               && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
           )
