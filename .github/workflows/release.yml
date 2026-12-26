@@ -170,7 +170,7 @@ jobs:
           gh api --method POST /repos/cavi-ai/cavi-home/dispatches --input "$RUNNER_TEMP/payload.json"
 
   pin-consumers:
-    # A published release moves the cavi-mcp-core pin in after-effects-mcp and character-animator-mcp through their pin-core workflows.
+    # A published release moves the cavi-mcp-core pin in each consumer through its pin-core workflow.
     name: send the release to consumers
     needs: publish-pypi
     runs-on: ubuntu-latest
@@ -184,15 +184,14 @@ jobs:
       - name: Wait for PyPI to serve the release
         # A consumer that locked 18 seconds after the 0.1.8 upload still resolved 0.1.7.
         run: sleep 120
-      - name: Dispatch core-released to after-effects-mcp
+      - name: Dispatch core-released to each consumer
         env:
           GH_TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
-        run: >-
-          gh api repos/cavi-ai/after-effects-mcp/dispatches --method POST -f event_type=core-released
-          -f "client_payload[version]=${GITHUB_REF_NAME#v}"
-      - name: Dispatch core-released to character-animator-mcp
-        env:
-          GH_TOKEN: ${{ secrets.CONSUMER_DISPATCH_TOKEN }}
-        run: >-
-          gh api repos/cavi-ai/character-animator-mcp/dispatches --method POST -f event_type=core-released
-          -f "client_payload[version]=${GITHUB_REF_NAME#v}"
+        run: |
+          failed=0
+          for repo in adobe-mcp after-effects-mcp blender-mcp character-animator-mcp godot-mcp premiere-mcp substance-mcp; do
+            gh api "repos/cavi-ai/$repo/dispatches" --method POST -f event_type=core-released \
+              -f "client_payload[version]=${GITHUB_REF_NAME#v}" \
+              || { echo "::error::core-released did not reach $repo"; failed=1; }
+          done
+          exit "$failed"
